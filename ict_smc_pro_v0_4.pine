@@ -31,15 +31,19 @@ string tz = switch tzPreset
     "Frankfurt" => "Europe/Berlin"
     => customTz
 string labelSizeOpt = input.string("Normal", "Label size", options=["Tiny","Small","Normal","Large"], group=G_TIME)
-size labelSz = labelSizeOpt == "Tiny" ? size.tiny : labelSizeOpt == "Small" ? size.small : labelSizeOpt == "Large" ? size.large : size.normal
+labelSz = labelSizeOpt == "Tiny" ? size.tiny : labelSizeOpt == "Small" ? size.small : labelSizeOpt == "Large" ? size.large : size.normal
 color labelText = input.color(color.rgb(55,60,72), "Label text colour", group=G_TIME)
 bool useTfLimit = input.bool(true, "Respect timeframe limit", group=G_TIME)
 string maxTf = input.string("30 minutes", "Maximum timeframe", options=["1 minute","3 minutes","5 minutes","15 minutes","30 minutes","1 hour","2 hours","4 hours","1 day"], group=G_TIME)
 int maxTfSec = maxTf == "1 minute" ? 60 : maxTf == "3 minutes" ? 180 : maxTf == "5 minutes" ? 300 : maxTf == "15 minutes" ? 900 : maxTf == "30 minutes" ? 1800 : maxTf == "1 hour" ? 3600 : maxTf == "2 hours" ? 7200 : maxTf == "4 hours" ? 14400 : 86400
 bool tfAllowed = not useTfLimit or timeframe.in_seconds() <= maxTfSec
 bool cutoffOn = input.bool(false, "Stop creating session drawings after cutoff", group=G_TIME)
-string cutoff = input.session("1200-1201", "Drawing cutoff window", group=G_TIME)
-bool drawingAllowed = tfAllowed and (not cutoffOn or not not na(time(timeframe.period, cutoff, tz)))
+int cutoffHour = input.int(12, "Cutoff hour", minval=0, maxval=23, inline="cut", group=G_TIME)
+int cutoffMinute = input.int(0, "Minute", minval=0, maxval=59, inline="cut", group=G_TIME)
+int localHourForCutoff = hour(time, tz)
+int localMinuteForCutoff = minute(time, tz)
+bool beforeCutoff = localHourForCutoff < cutoffHour or (localHourForCutoff == cutoffHour and localMinuteForCutoff < cutoffMinute)
+bool drawingAllowed = tfAllowed and (not cutoffOn or beforeCutoff)
 
 // Killzones: all sessions are editable and use the selected timezone.
 bool kzAsia = input.bool(true, "Enable Asia", inline="as", group=G_KZ)
@@ -85,7 +89,6 @@ bool pivotNYPM = input.bool(true, "NY PM pivots", group=G_PIV)
 string pivotStyleOpt = input.string("Dotted", "Pivot line style", options=["Solid","Dotted","Dashed"], group=G_PIV)
 int pivotWidth = input.int(1, "Pivot line width", minval=1, maxval=4, group=G_PIV)
 color pivotText = input.color(color.rgb(55,60,72), "Pivot label colour", group=G_PIV)
-line_style_dummy = ""
 
 // Day/week/month opens, optional previous period ranges and separators.
 bool dayOpenOn = input.bool(true, "Daily open", inline="d", group=G_DWM)
