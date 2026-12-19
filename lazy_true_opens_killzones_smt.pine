@@ -271,8 +271,8 @@ f_session(bool enabled, string sessionTime, string highCaption, string lowCaptio
         highLabel := na
         lowLabel := na
         if showSessionHighLow
-            highLine := line.new(x1=time, y1=sessionHigh, x2=time_close, y2=sessionHigh, xloc=xloc.bar_time, extend=extend.none, color=zoneColor, style=f_style(pivotStyle), width=pivotWidth)
-            lowLine := line.new(x1=time, y1=sessionLow, x2=time_close, y2=sessionLow, xloc=xloc.bar_time, extend=extend.none, color=zoneColor, style=f_style(pivotStyle), width=pivotWidth)
+            highLine := line.new(x1=time, y1=sessionHigh, x2=time_close, y2=sessionHigh, xloc=xloc.bar_time, extend=f_markingExtend(), color=zoneColor, style=f_style(pivotStyle), width=pivotWidth)
+            lowLine := line.new(x1=time, y1=sessionLow, x2=time_close, y2=sessionLow, xloc=xloc.bar_time, extend=f_markingExtend(), color=zoneColor, style=f_style(pivotStyle), width=pivotWidth)
             f_registerLine(highLine, sessionOwnerDay)
             f_registerLine(lowLine, sessionOwnerDay)
             if showSessionLabels
@@ -296,12 +296,13 @@ f_session(bool enabled, string sessionTime, string highCaption, string lowCaptio
                 f_positionLabel(highLabel, sessionStartTime, time_close, sessionHigh, true)
                 f_positionLabel(lowLabel, sessionStartTime, time_close, sessionLow, false)
     if ended
+        int sessionMarkEnd = f_markingEnd(time)
         if showSessionHighLow and not na(highLine)
-            line.set_x2(highLine, time)
-            line.set_x2(lowLine, time)
+            line.set_x2(highLine, sessionMarkEnd)
+            line.set_x2(lowLine, sessionMarkEnd)
         if showSessionLabels and not na(highLabel)
-            f_positionLabel(highLabel, sessionStartTime, time, sessionHigh, true)
-            f_positionLabel(lowLabel, sessionStartTime, time, sessionLow, false)
+            f_positionLabel(highLabel, sessionStartTime, sessionMarkEnd, sessionHigh, true)
+            f_positionLabel(lowLabel, sessionStartTime, sessionMarkEnd, sessionLow, false)
     0
 
 // Function call sites intentionally remain separate so each session keeps its own persistent state.
@@ -483,6 +484,7 @@ f_track(bool active, string pairName, bool inverse, float cPH, int cPHT, float c
     float mappedPL = inverse ? pPH : pPL
     int mappedPLT = inverse ? pPHT : pPLT
 
+    int signalCode = 0
     if active
         if not na(cPHT) and (na(lastCHT) or cPHT != lastCHT)
             prevCH := lastCH
@@ -519,17 +521,21 @@ f_track(bool active, string pairName, bool inverse, float cPH, int cPHT, float c
         if bearishSMT and showBearish and (na(lastBearSignal) or lastBearSignal != lastCHT)
             f_drawSMT(prevCHT, prevCH, lastCHT, lastCH, pairName, true)
             lastBearSignal := lastCHT
+            signalCode += 1
         if bullishSMT and showBullish and (na(lastBullSignal) or lastBullSignal != lastCLT)
             f_drawSMT(prevCLT, prevCL, lastCLT, lastCL, pairName, false)
             lastBullSignal := lastCLT
-    0
+            signalCode += 2
+    signalCode
 
-if pair1Active
-    f_track(pair1Active, pair1Symbol, pair1Inverse, chartPH, chartPHT, chartPL, chartPLT, pair1PH, pair1PHT, pair1PL, pair1PLT)
-if pair2Active
-    f_track(pair2Active, pair2Symbol, pair2Inverse, chartPH, chartPHT, chartPL, chartPLT, pair2PH, pair2PHT, pair2PL, pair2PLT)
-if customActive
-    f_track(customActive, customPair, customInverse, chartPH, chartPHT, chartPL, chartPLT, customPH, customPHT, customPL, customPLT)
+int pair1Signal = pair1Active ? f_track(pair1Active, pair1Symbol, pair1Inverse, chartPH, chartPHT, chartPL, chartPLT, pair1PH, pair1PHT, pair1PL, pair1PLT) : 0
+int pair2Signal = pair2Active ? f_track(pair2Active, pair2Symbol, pair2Inverse, chartPH, chartPHT, chartPL, chartPLT, pair2PH, pair2PHT, pair2PL, pair2PLT) : 0
+int customSignal = customActive ? f_track(customActive, customPair, customInverse, chartPH, chartPHT, chartPL, chartPLT, customPH, customPHT, customPL, customPLT) : 0
+
+bool anyBearishSMT = pair1Signal % 2 == 1 or pair2Signal % 2 == 1 or customSignal % 2 == 1
+bool anyBullishSMT = pair1Signal >= 2 or pair2Signal >= 2 or customSignal >= 2
+alertcondition(anyBearishSMT, "LAZY Bearish SMT", "LAZY detected a confirmed bearish SMT divergence.")
+alertcondition(anyBullishSMT, "LAZY Bullish SMT", "LAZY detected a confirmed bullish SMT divergence.")
 
 // Optional warning when the chosen SMT timeframe is below the chart timeframe.
 var table smtWarning = table.new(position.top_right, 1, 1)
