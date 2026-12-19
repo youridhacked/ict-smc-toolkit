@@ -12,6 +12,26 @@ string tz = input.string("America/New_York", "Timezone", options=["America/New_Y
 int daysToShow = input.int(3, "Days To Display", minval=1, maxval=3, group=G_TIME)
 string labelSizeInput = input.string("Normal", "Label Size", options=["Tiny", "Small", "Normal", "Large"], group=G_TIME)
 color labelTextColor = input.color(#363943, "Label Text Color", group=G_TIME)
+
+string G_LENGTH = "02 · Marking Length & Lines"
+string markingLengthPreset = input.string("Medium", "Marking Length", options=["Short", "Medium", "Long", "Custom"], group=G_LENGTH)
+int customMarkingBars = input.int(50, "Custom Length (bars)", minval=1, maxval=2000, group=G_LENGTH)
+string markingExtensionInput = input.string("None", "Line Extension", options=["None", "Right", "Left", "Both"], group=G_LENGTH)
+string commonLineStyle = input.string("Dotted", "Default Line Style", options=["Solid", "Dashed", "Dotted"], group=G_LENGTH)
+int commonLineWidth = input.int(1, "Default Line Width", minval=1, maxval=4, group=G_LENGTH)
+int markingBars = switch markingLengthPreset
+    "Short" => 20
+    "Long" => 100
+    "Custom" => customMarkingBars
+    => 50
+int chartBarMs = int(nz(timeframe.in_seconds(timeframe.period), 60) * 1000)
+f_markingEnd(int startTime) => startTime + chartBarMs * markingBars
+f_markingExtend() =>
+    switch markingExtensionInput
+        "Right" => extend.right
+        "Left" => extend.left
+        "Both" => extend.both
+        => extend.none
 string labelSize = switch labelSizeInput
     "Tiny" => size.tiny
     "Small" => size.small
@@ -44,17 +64,18 @@ f_labelY(float price, bool isHigh) =>
         "Below" => price - offset
         => price
 
-f_labelStyle() =>
+f_textAlign() =>
     switch textAlignment
-        "Center" => label.style_label_center
-        "Right" => label.style_label_right
-        => label.style_label_left
+        "Center" => text.align_center
+        "Right" => text.align_right
+        => text.align_left
 
 f_positionLabel(label id, int anchorTime, int lineEndTime, float price, bool isHigh) =>
     if not na(id)
         label.set_x(id, f_labelX(anchorTime, lineEndTime))
         label.set_y(id, f_labelY(price, isHigh))
-        label.set_style(id, f_labelStyle())
+        label.set_style(id, label.style_none)
+        label.set_textalign(id, f_textAlign())
     0
 
 //━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -122,9 +143,10 @@ f_style(string choice) =>
         => line.style_dotted
 
 f_addDailyLevel(float price, string caption, color clr, string style, int width, int ownerDay) =>
-    line ln = line.new(x1=time, y1=price, x2=nextNYMidnight, y2=price, xloc=xloc.bar_time, extend=extend.none, color=clr, style=f_style(style), width=width)
+    int levelEndTime = f_markingEnd(time)
+    line ln = line.new(x1=time, y1=price, x2=levelEndTime, y2=price, xloc=xloc.bar_time, extend=f_markingExtend(), color=clr, style=f_style(style), width=width)
     label lb = label.new(x=time, y=price, text=caption, xloc=xloc.bar_time, yloc=yloc.price, style=label.style_none, color=color.new(color.white, 100), textcolor=labelTextColor, size=labelSize, textalign=text.align_left)
-    f_positionLabel(lb, time, nextNYMidnight, price, false)
+    f_positionLabel(lb, time, levelEndTime, price, false)
     f_registerLine(ln, ownerDay)
     f_registerLabel(lb, ownerDay)
     0
@@ -157,12 +179,12 @@ if showTMO and newNYMonth and newBar
         line.delete(currentTmoLine)
     if not na(currentTmoLabel)
         label.delete(currentTmoLabel)
-    currentTmoLine := line.new(x1=time, y1=open, x2=time, y2=open, xloc=xloc.bar_time, extend=extend.none, color=tmoColor, style=f_style(tmoStyle), width=tmoWidth)
+    int tmoEndTime = f_markingEnd(time)
+    currentTmoLine := line.new(x1=time, y1=open, x2=tmoEndTime, y2=open, xloc=xloc.bar_time, extend=f_markingExtend(), color=tmoColor, style=f_style(tmoStyle), width=tmoWidth)
     currentTmoLabel := label.new(x=time, y=open, text="True Monthly Open", xloc=xloc.bar_time, yloc=yloc.price, style=label.style_none, color=color.new(color.white, 100), textcolor=labelTextColor, size=labelSize)
 if showTMO and not na(currentTmoLine)
-    line.set_x2(currentTmoLine, time_close)
     if not na(currentTmoLabel)
-        f_positionLabel(currentTmoLabel, line.get_x1(currentTmoLine), time_close, line.get_y1(currentTmoLine), false)
+        f_positionLabel(currentTmoLabel, line.get_x1(currentTmoLine), line.get_x2(currentTmoLine), line.get_y1(currentTmoLine), false)
 if not showTMO
     if not na(currentTmoLine)
         line.delete(currentTmoLine)
@@ -300,7 +322,17 @@ string G_PAIRS = "08 · SMT — Market Pairs"
 string G_SMTVIS = "09 · SMT — Visual Settings"
 bool smtEnabled = input.bool(true, "Enable Market Sync", group=G_SMT)
 string pairMode = input.string("Automatic", "Pair Selection", options=["Automatic", "Manual"], group=G_SMT)
-string smtTf = input.timeframe("5", "SMT Timeframe", group=G_SMT, tooltip="Use the chart timeframe or a higher timeframe. Lower-timeframe requests through request.security() do not preserve every intrabar pivot.")
+string smtTfChoice = input.string("5m", "SMT Timeframe", options=["Chart", "1m", "3m", "5m", "15m", "30m", "1H", "4H", "1D"], group=G_SMT, tooltip="Choose Chart or a standard timeframe. Select a timeframe equal to or higher than the chart timeframe.")
+string smtTf = switch smtTfChoice
+    "Chart" => timeframe.period
+    "1m" => "1"
+    "3m" => "3"
+    "5m" => "5"
+    "15m" => "15"
+    "30m" => "30"
+    "1H" => "60"
+    "4H" => "240"
+    => "D"
 int swingLength = input.int(3, "Swing Confirmation Bars", minval=1, maxval=20, group=G_SMT)
 int syncWindow = input.int(8, "Maximum Swing Time Difference (SMT bars)", minval=1, maxval=50, group=G_SMT)
 bool showBullish = input.bool(true, "Bullish SMT", inline="dir", group=G_SMT)
@@ -325,6 +357,8 @@ int smtLineWidth = input.int(1, "SMT Line Width", minval=1, maxval=5, group=G_SM
 int smtLabelOffset = input.int(8, "Pair Name Offset (ticks)", minval=0, maxval=100, group=G_SMTVIS)
 int maxSignals = input.int(30, "Maximum Visible SMT Signals", minval=1, maxval=100, group=G_SMTVIS)
 bool showPairName = input.bool(true, "Show Pair Names", group=G_SMTVIS)
+bool showSignalMarkers = input.bool(true, "Show Bullish / Bearish Signal Markers", group=G_SMTVIS)
+int smtMarkerOffsetTicks = input.int(4, "Signal Marker Offset (ticks)", minval=0, maxval=100, group=G_SMTVIS)
 
 // Automatic mappings are convenience defaults, not universal correlation guarantees.
 // Provider symbols differ between TradingView, MyFundedPerps and data feeds.
@@ -406,7 +440,12 @@ f_drawSMT(int firstTime, float firstPrice, int secondTime, float secondPrice, st
     color c = bearish ? bearishColor : bullishColor
     line ln = line.new(x1=firstTime, y1=firstPrice, x2=secondTime, y2=secondPrice, xloc=xloc.bar_time, extend=extend.none, color=c, style=f_smtLineStyle(), width=smtLineWidth)
     array.push(smtLines, ln)
-    if showPairName
+    float markerPrice = bearish ? secondPrice + smtMarkerOffsetTicks * syminfo.mintick : secondPrice - smtMarkerOffsetTicks * syminfo.mintick
+    if showSignalMarkers
+        string markerText = bearish ? "SMT BEAR" : "SMT BULL"
+        label marker = label.new(x=secondTime, y=markerPrice, text=markerText + (showPairName ? "\\n" + pairName : ""), xloc=xloc.bar_time, yloc=yloc.price, style=bearish ? label.style_label_down : label.style_label_up, color=c, textcolor=color.white, size=labelSize)
+        array.push(smtLabels, marker)
+    else if showPairName
         float midPrice = math.avg(firstPrice, secondPrice)
         float labelBase = bearish ? midPrice + smtLabelOffset * syminfo.mintick : midPrice - smtLabelOffset * syminfo.mintick
         label lb = label.new(x=secondTime, y=labelBase, text=pairName, xloc=xloc.bar_time, yloc=yloc.price, style=label.style_none, color=color.new(c, 100), textcolor=c, size=size.tiny)
