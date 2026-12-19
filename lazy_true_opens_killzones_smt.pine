@@ -1,8 +1,8 @@
 //@version=6
-indicator("LAZY — True Opens, Killzones & SMT", shorttitle="LAZY", overlay=true, max_lines_count=500, max_labels_count=500, dynamic_requests=true)
+indicator("LAZY — True Opens & Killzones", shorttitle="LAZY", overlay=true, max_lines_count=500, max_labels_count=500)
 
-// LAZY · True Opens, Opening Prices, Killzones and SMT
-// Confirmed-pivot SMT implementation. See notes below for limitations.
+// LAZY · True Opens, Opening Prices and Killzones
+// True Opens and Killzones with configurable marking lengths and label placement.
 
 //━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // 01 · TIME SETTINGS
@@ -22,8 +22,15 @@ int markingBars = switch markingLengthPreset
     "Long" => 100
     "Custom" => customMarkingBars
     => 50
+
+string lengthMode = input.string("Shared Preset", "Length Mode", options=["Shared Preset", "Independent"], group=G_LENGTH, tooltip="Use one preset for all markings, or set individual lengths below.")
+int openLengthBars = input.int(50, "Opening Levels Length (bars)", minval=1, maxval=2000, group=G_LENGTH)
+int sessionLengthBars = input.int(50, "Killzone High/Low Length (bars)", minval=1, maxval=2000, group=G_LENGTH)
+int openBars = lengthMode == "Independent" ? openLengthBars : markingBars
+int sessionBars = lengthMode == "Independent" ? sessionLengthBars : markingBars
 int chartBarMs = int(nz(timeframe.in_seconds(timeframe.period), 60) * 1000)
-f_markingEnd(int startTime) => startTime + chartBarMs * markingBars
+f_openEnd(int startTime) => startTime + chartBarMs * openBars
+f_sessionEnd(int startTime) => startTime + chartBarMs * sessionBars
 f_markingExtend() =>
     switch markingExtensionInput
         "Right" => extend.right
@@ -101,11 +108,11 @@ bool newTdo = ta.change(time("D", "1800-1800", tz)) != 0
 if showTDO and newTdo
     if not na(currentTdoLine)
         line.set_x2(currentTdoLine, time)
-    currentTdoLine := line.new(time, open, f_markingEnd(time), open, xloc=xloc.bar_time, extend=f_markingExtend(), color=tdoColor, style=f_style(tdoStyle), width=tdoWidth)
+    currentTdoLine := line.new(time, open, f_openEnd(time), open, xloc=xloc.bar_time, extend=f_markingExtend(), color=tdoColor, style=f_style(tdoStyle), width=tdoWidth)
     f_storeLine(currentTdoLine)
     currentTdoLabel := f_levelLabel(time, open, "TDO", tdoColor)
 if showTDO and not na(currentTdoLine) and barstate.islast
-    line.set_x2(currentTdoLine, f_markingEnd(time))
+    line.set_x2(currentTdoLine, f_openEnd(time))
     if not na(currentTdoLabel)
         label.set_x(currentTdoLabel, time)
 
@@ -123,11 +130,11 @@ bool newTmo = ta.change(time("M", "0000-0000", tz)) != 0
 if showTMO and newTmo
     if not na(currentTmoLine)
         line.set_x2(currentTmoLine, time)
-    currentTmoLine := line.new(time, open, f_markingEnd(time), open, xloc=xloc.bar_time, extend=f_markingExtend(), color=tmoColor, style=f_style(tmoStyle), width=tmoWidth)
+    currentTmoLine := line.new(time, open, f_openEnd(time), open, xloc=xloc.bar_time, extend=f_markingExtend(), color=tmoColor, style=f_style(tmoStyle), width=tmoWidth)
     f_storeLine(currentTmoLine)
     currentTmoLabel := f_levelLabel(time, open, "TMO", tmoColor)
 if showTMO and not na(currentTmoLine) and barstate.islast
-    line.set_x2(currentTmoLine, f_markingEnd(time))
+    line.set_x2(currentTmoLine, f_openEnd(time))
     if not na(currentTmoLabel)
         label.set_x(currentTmoLabel, time)
 
@@ -144,11 +151,11 @@ var line weeklyOpenLine = na
 var label dailyOpenLabel = na
 var label weeklyOpenLabel = na
 if showDailyOpen and timeframe.change("D")
-    dailyOpenLine := line.new(time, open, f_markingEnd(time), open, xloc=xloc.bar_time, extend=f_markingExtend(), color=dailyOpenColor)
+    dailyOpenLine := line.new(time, open, f_openEnd(time), open, xloc=xloc.bar_time, extend=f_markingExtend(), color=dailyOpenColor)
     f_storeLine(dailyOpenLine)
     dailyOpenLabel := f_levelLabel(time, open, "DO", dailyOpenColor)
 if showWeeklyOpen and timeframe.change("W")
-    weeklyOpenLine := line.new(time, open, f_markingEnd(time), open, xloc=xloc.bar_time, extend=f_markingExtend(), color=weeklyOpenColor)
+    weeklyOpenLine := line.new(time, open, f_openEnd(time), open, xloc=xloc.bar_time, extend=f_markingExtend(), color=weeklyOpenColor)
     f_storeLine(weeklyOpenLine)
     weeklyOpenLabel := f_levelLabel(time, open, "WO", weeklyOpenColor)
 
@@ -196,203 +203,13 @@ if activeSession
     if not na(highLine)
         line.set_y1(highLine, sessionHigh)
         line.set_y2(highLine, sessionHigh)
-        line.set_x2(highLine, f_markingEnd(time))
+        line.set_x2(highLine, f_sessionEnd(time))
     if not na(lowLine)
         line.set_y1(lowLine, sessionLow)
         line.set_y2(lowLine, sessionLow)
-        line.set_x2(lowLine, f_markingEnd(time))
+        line.set_x2(lowLine, f_sessionEnd(time))
 if sessionEnd
     sessionHigh := na
     sessionLow := na
 
 //━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// 09 · SMT MARKET SYNC
-// GXV-inspired confirmed-candle structure comparison; independently implemented.
-// SMT compares price delivery in correlated markets. Choose meaningful comparators.
-//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-string G_SMT = "07 · SMT — Main Settings"
-string G_PAIRS = "08 · SMT — Market Pairs"
-string G_SMTVIS = "09 · SMT — Visual Settings"
-bool smtEnabled = input.bool(true, "Enable Market Sync", group=G_SMT)
-string pairMode = input.string("Automatic", "Pair Selection", options=["Automatic", "Manual"], group=G_SMT)
-string smtTfChoice = input.string("5m", "SMT Timeframe", options=["Chart", "1m", "3m", "5m", "15m", "30m", "1H", "4H", "1D"], group=G_SMT, tooltip="Choose a timeframe equal to or higher than the chart timeframe.")
-string smtTf = switch smtTfChoice
-    "Chart" => timeframe.period
-    "1m" => "1"
-    "3m" => "3"
-    "5m" => "5"
-    "15m" => "15"
-    "30m" => "30"
-    "1H" => "60"
-    "4H" => "240"
-    => "D"
-int swingLength = input.int(3, "Swing Confirmation Bars", minval=1, maxval=20, group=G_SMT, tooltip="Retained for compatibility; structure SMT compares completed candle ranges.")
-int syncWindow = input.int(8, "Maximum Swing Time Difference (SMT bars)", minval=1, maxval=50, group=G_SMT)
-bool showBullish = input.bool(true, "Bullish SMT", inline="dir", group=G_SMT)
-bool showBearish = input.bool(true, "Bearish SMT", inline="dir", group=G_SMT)
-bool autoPair1 = input.bool(true, "Automatic Pair 1", inline="auto", group=G_PAIRS)
-bool autoPair2 = input.bool(true, "Automatic Pair 2", inline="auto", group=G_PAIRS)
-bool manualPair1On = input.bool(true, "Enable Pair 1", group=G_PAIRS)
-string manualPair1 = input.symbol("CME_MINI:ES1!", "Pair 1 Symbol", group=G_PAIRS)
-bool inversePair1 = input.bool(false, "Inverse Pair 1 (compare opposite extremes)", group=G_PAIRS)
-bool manualPair2On = input.bool(true, "Enable Pair 2", group=G_PAIRS)
-string manualPair2 = input.symbol("CBOT_MINI:YM1!", "Pair 2 Symbol", group=G_PAIRS)
-bool inversePair2 = input.bool(false, "Inverse Pair 2 (compare opposite extremes)", group=G_PAIRS)
-bool customPairOn = input.bool(false, "Enable Custom Pair", group=G_PAIRS)
-string customPair = input.symbol("CME_MINI:RTY1!", "Custom Symbol", group=G_PAIRS)
-bool inverseCustom = input.bool(false, "Inverse Custom Pair (compare opposite extremes)", group=G_PAIRS)
-color bullishColor = input.color(#1769FF, "Bullish Color", inline="smtcol", group=G_SMTVIS)
-color bearishColor = input.color(#E04455, "Bearish Color", inline="smtcol", group=G_SMTVIS)
-string smtLineStyle = input.string("Solid", "SMT Line Style", options=["Solid", "Dashed", "Dotted"], group=G_SMTVIS)
-int smtLineWidth = input.int(1, "SMT Line Width", minval=1, maxval=5, group=G_SMTVIS)
-int smtLabelOffset = input.int(8, "Pair Name Offset (ticks)", minval=0, maxval=100, group=G_SMTVIS)
-int maxSignals = input.int(30, "Maximum Visible SMT Signals", minval=1, maxval=100, group=G_SMTVIS)
-bool showPairName = input.bool(true, "Show Pair Names", group=G_SMTVIS)
-bool showSignalMarkers = input.bool(true, "Show Bullish / Bearish Signal Markers", group=G_SMTVIS)
-int smtMarkerOffsetTicks = input.int(4, "Signal Marker Offset (ticks)", minval=0, maxval=100, group=G_SMTVIS)
-
-// Automatic mappings are convenience defaults, not universal correlation guarantees.
-string ticker = str.upper(syminfo.ticker)
-string automatic1 = ""
-string automatic2 = ""
-if str.contains(ticker, "NAS100") or str.contains(ticker, "US100") or str.contains(ticker, "USTEC") or str.contains(ticker, "NQ")
-    automatic1 := "CME_MINI:ES1!"
-    automatic2 := "CBOT_MINI:YM1!"
-else if str.contains(ticker, "ES") or str.contains(ticker, "SPX500") or str.contains(ticker, "US500")
-    automatic1 := "CME_MINI:NQ1!"
-    automatic2 := "CBOT_MINI:YM1!"
-else if str.contains(ticker, "YM") or str.contains(ticker, "US30")
-    automatic1 := "CME_MINI:ES1!"
-    automatic2 := "CME_MINI:NQ1!"
-else if str.contains(ticker, "RTY") or str.contains(ticker, "US2000")
-    automatic1 := "CME_MINI:ES1!"
-    automatic2 := "CME_MINI:NQ1!"
-else if str.contains(ticker, "XAU") or str.contains(ticker, "GOLD")
-    automatic1 := "OANDA:XAGUSD"
-    automatic2 := "TVC:DXY"
-else if str.contains(ticker, "XAG") or str.contains(ticker, "SILVER")
-    automatic1 := "OANDA:XAUUSD"
-    automatic2 := "TVC:DXY"
-else if str.contains(ticker, "EURUSD")
-    automatic1 := "OANDA:GBPUSD"
-    automatic2 := "TVC:DXY"
-else if str.contains(ticker, "GBPUSD")
-    automatic1 := "OANDA:EURUSD"
-    automatic2 := "TVC:DXY"
-else if str.contains(ticker, "BTC")
-    automatic1 := "BINANCE:ETHUSDT"
-    automatic2 := "BINANCE:SOLUSDT"
-else if str.contains(ticker, "ETH")
-    automatic1 := "BINANCE:BTCUSDT"
-    automatic2 := "BINANCE:SOLUSDT"
-
-bool automaticMode = pairMode == "Automatic"
-string pair1Symbol = automaticMode ? (automatic1 == "" ? syminfo.tickerid : automatic1) : manualPair1
-string pair2Symbol = automaticMode ? (automatic2 == "" ? syminfo.tickerid : automatic2) : manualPair2
-bool pair1Enabled = smtEnabled and (automaticMode ? autoPair1 and automatic1 != "" : manualPair1On)
-bool pair2Enabled = smtEnabled and (automaticMode ? autoPair2 and automatic2 != "" : manualPair2On)
-bool customEnabled = smtEnabled and not automaticMode and customPairOn
-bool pair1Inverse = not automaticMode and inversePair1
-bool pair2Inverse = not automaticMode and inversePair2
-bool customInverse = inverseCustom
-float chartTfSeconds = timeframe.in_seconds(timeframe.period)
-float smtTfSeconds = timeframe.in_seconds(smtTf)
-bool validSmtTf = not na(chartTfSeconds) and not na(smtTfSeconds) and smtTfSeconds >= chartTfSeconds
-bool pair1Active = pair1Enabled and validSmtTf
-bool pair2Active = pair2Enabled and validSmtTf
-bool customActive = customEnabled and validSmtTf
-
-// Structure engine: compares finalized OHLC extremes from consecutive SMT candles.
-// Timestamps identify the SMT candle, not the exact intrabar moment of its extreme.
-// The [1]/[2] offsets keep the comparison non-repainting.
-f_structure() =>
-    float completedHigh = high[1]
-    float completedLow = low[1]
-    int completedHighTime = time[1]
-    int completedLowTime = time[1]
-    float previousHigh = high[2]
-    float previousLow = low[2]
-    int previousHighTime = time[2]
-    int previousLowTime = time[2]
-    [previousHigh, previousHighTime, completedHigh, completedHighTime, previousLow, previousLowTime, completedLow, completedLowTime]
-[cPH0, cPHT0, cPH1, cPHT1, cPL0, cPLT0, cPL1, cPLT1] = request.security(syminfo.tickerid, smtTf, f_structure(), gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on)
-f_getStructure(string symbol) =>
-    request.security(symbol, smtTf, f_structure(), gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on, ignore_invalid_symbol=true)
-[p1H0, p1HT0, p1H1, p1HT1, p1L0, p1LT0, p1L1, p1LT1] = f_getStructure(pair1Symbol)
-[p2H0, p2HT0, p2H1, p2HT1, p2L0, p2LT0, p2L1, p2LT1] = f_getStructure(pair2Symbol)
-[cuH0, cuHT0, cuH1, cuHT1, cuL0, cuLT0, cuL1, cuLT1] = f_getStructure(customPair)
-var array<line> smtLines = array.new_line()
-var array<label> smtLabels = array.new_label()
-f_smtLineStyle() =>
-    switch smtLineStyle
-        "Dashed" => line.style_dashed
-        "Dotted" => line.style_dotted
-        => line.style_solid
-f_drawSMT(int firstTime, float firstPrice, int secondTime, float secondPrice, string pairName, bool bearish) =>
-    color c = bearish ? bearishColor : bullishColor
-    line ln = line.new(x1=firstTime, y1=firstPrice, x2=secondTime, y2=secondPrice, xloc=xloc.bar_time, extend=extend.none, color=c, style=f_smtLineStyle(), width=smtLineWidth)
-    array.push(smtLines, ln)
-    float markerPrice = bearish ? secondPrice + smtMarkerOffsetTicks * syminfo.mintick : secondPrice - smtMarkerOffsetTicks * syminfo.mintick
-    if showSignalMarkers
-        string markerText = bearish ? "SMT BEAR" : "SMT BULL"
-        label marker = label.new(x=secondTime, y=markerPrice, text=markerText + (showPairName ? "\n" + pairName : ""), xloc=xloc.bar_time, yloc=yloc.price, style=bearish ? label.style_label_down : label.style_label_up, color=c, textcolor=color.white, size=labelSize)
-        array.push(smtLabels, marker)
-    else if showPairName
-        float midPrice = math.avg(firstPrice, secondPrice)
-        float labelBase = bearish ? midPrice + smtLabelOffset * syminfo.mintick : midPrice - smtLabelOffset * syminfo.mintick
-        label lb = label.new(x=secondTime, y=labelBase, text=pairName, xloc=xloc.bar_time, yloc=yloc.price, style=label.style_none, color=color.new(c, 100), textcolor=c, size=size.tiny)
-        f_positionLabel(lb, firstTime, secondTime, labelBase, not bearish)
-        array.push(smtLabels, lb)
-    while array.size(smtLines) > maxSignals
-        line.delete(array.shift(smtLines))
-    while array.size(smtLabels) > maxSignals * 2
-        label.delete(array.shift(smtLabels))
-    0
-f_trackStructure(bool active, string pairName, bool inverse,
- float cH0, int cHT0, float cH1, int cHT1,
- float cL0, int cLT0, float cL1, int cLT1,
- float pH0, int pHT0, float pH1, int pHT1,
- float pL0, int pLT0, float pL1, int pLT1) =>
-    var int lastBearSignal = na
-    var int lastBullSignal = na
-    int signalCode = 0
-    float mappedPH0 = inverse ? pL0 : pH0
-    int mappedPHT0 = inverse ? pLT0 : pHT0
-    float mappedPH1 = inverse ? pL1 : pH1
-    int mappedPHT1 = inverse ? pLT1 : pHT1
-    float mappedPL0 = inverse ? pH0 : pL0
-    int mappedPLT0 = inverse ? pHT0 : pLT0
-    float mappedPL1 = inverse ? pH1 : pL1
-    int mappedPLT1 = inverse ? pHT1 : pLT1
-    int allowedMs = int(smtTfSeconds * 1000 * syncWindow)
-    bool highAligned = not na(cHT0) and not na(cHT1) and not na(mappedPHT0) and not na(mappedPHT1) and math.abs(cHT0 - mappedPHT0) <= allowedMs and math.abs(cHT1 - mappedPHT1) <= allowedMs
-    bool lowAligned = not na(cLT0) and not na(cLT1) and not na(mappedPLT0) and not na(mappedPLT1) and math.abs(cLT0 - mappedPLT0) <= allowedMs and math.abs(cLT1 - mappedPLT1) <= allowedMs
-    bool bearishSMT = active and highAligned and not na(cH0) and not na(cH1) and not na(mappedPH0) and not na(mappedPH1) and cH1 > cH0 and mappedPH1 < mappedPH0
-    bool bullishSMT = active and lowAligned and not na(cL0) and not na(cL1) and not na(mappedPL0) and not na(mappedPL1) and cL1 < cL0 and mappedPL1 > mappedPL0
-    if bearishSMT and showBearish and (na(lastBearSignal) or lastBearSignal != cHT1)
-        f_drawSMT(cHT0, cH0, cHT1, cH1, pairName, true)
-        lastBearSignal := cHT1
-        signalCode += 1
-    if bullishSMT and showBullish and (na(lastBullSignal) or lastBullSignal != cLT1)
-        f_drawSMT(cLT0, cL0, cLT1, cL1, pairName, false)
-        lastBullSignal := cLT1
-        signalCode += 2
-    signalCode
-int pair1Signal = pair1Active ? f_trackStructure(pair1Active, pair1Symbol, pair1Inverse, cPH0,cPHT0,cPH1,cPHT1,cPL0,cPLT0,cPL1,cPLT1,p1H0,p1HT0,p1H1,p1HT1,p1L0,p1LT0,p1L1,p1LT1) : 0
-int pair2Signal = pair2Active ? f_trackStructure(pair2Active, pair2Symbol, pair2Inverse, cPH0,cPHT0,cPH1,cPHT1,cPL0,cPLT0,cPL1,cPLT1,p2H0,p2HT0,p2H1,p2HT1,p2L0,p2LT0,p2L1,p2LT1) : 0
-int customSignal = customActive ? f_trackStructure(customActive, customPair, customInverse, cPH0,cPHT0,cPH1,cPHT1,cPL0,cPLT0,cPL1,cPLT1,cuH0,cuHT0,cuH1,cuHT1,cuL0,cuLT0,cuL1,cuLT1) : 0
-bool anyBearishSMT = pair1Signal % 2 == 1 or pair2Signal % 2 == 1 or customSignal % 2 == 1
-bool anyBullishSMT = pair1Signal >= 2 or pair2Signal >= 2 or customSignal >= 2
-alertcondition(anyBearishSMT, "LAZY Bearish SMT", "LAZY detected a structure-based bearish SMT divergence.")
-alertcondition(anyBullishSMT, "LAZY Bullish SMT", "LAZY detected a structure-based bullish SMT divergence.")
-
-// Optional warning when the chosen SMT timeframe is below the chart timeframe.
-var table smtWarning = table.new(position.top_right, 1, 1)
-if barstate.islast
-    if smtEnabled and not validSmtTf
-        table.cell(smtWarning, 0, 0, "LAZY SMT: choose SMT timeframe >= chart timeframe", text_color=color.white, bgcolor=color.new(color.red, 15))
-    else
-        table.cell(smtWarning, 0, 0, "", text_color=color.new(color.white, 100), bgcolor=color.new(color.black, 100))
-
-// No entry signals are generated. SMT is a relative-strength / divergence observation,
-// and should be interpreted with market context, liquidity and directional bias.
