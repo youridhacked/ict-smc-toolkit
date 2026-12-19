@@ -52,7 +52,13 @@ int eventBarMs = chartTfSeconds <= 60 ? chartBarMs : 60 * 1000
 string standardTicker = ticker.standard(syminfo.tickerid)
 
 f_openEnd(int startTime) => startTime + eventBarMs * openingBars
-f_sessionEnd(int startTime) => startTime + eventBarMs * sessionBars
+f_sessionEnd(int startTime) => startTime + chartBarMs * sessionBars
+f_sessionLabelX(int anchorTime, int lineEndTime) =>
+    switch horizontalPosition
+        "At Candle" => anchorTime
+        "Left" => anchorTime - chartBarMs * labelXOffsetBars
+        "Right" => anchorTime + chartBarMs * labelGapBars
+        => lineEndTime + chartBarMs * labelGapBars
 f_markingExtend() =>
     switch markingExtensionInput
         "Right" => extend.right
@@ -250,26 +256,26 @@ int tmoWidth = input.int(1, "TMO Width", minval=1, maxval=4, group=G_TO)
 //━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 string G_KZ = "06 · Killzones"
 bool showKillzones = input.bool(true, "Enable Killzones", group=G_KZ)
-bool showAsia = input.bool(true, "Asia", inline="asia", group=G_KZ)
-string asiaSessionInput = input.string("08:00 PM-12:00 AM", "", inline="asia", group=G_KZ, tooltip="HH:MM AM-HH:MM AM/PM")
+bool showAsia = input.bool(true, "Show Asia Killzone", group=G_KZ)
+string asiaSessionInput = input.string("08:00 PM-12:00 AM", "Asia Session", group=G_KZ, tooltip="HH:MM AM-HH:MM AM/PM")
 string asiaSession = f_to24Session(asiaSessionInput)
-color asiaColor = input.color(#2962FF, "", inline="asia", group=G_KZ)
-bool showLondon = input.bool(true, "London", inline="london", group=G_KZ)
-string londonSessionInput = input.string("02:00 AM-05:00 AM", "", inline="london", group=G_KZ, tooltip="HH:MM AM-HH:MM AM/PM")
+color asiaColor = input.color(#2962FF, "Asia Color", group=G_KZ)
+bool showLondon = input.bool(true, "Show London Killzone", group=G_KZ)
+string londonSessionInput = input.string("02:00 AM-05:00 AM", "London Session", group=G_KZ, tooltip="HH:MM AM-HH:MM AM/PM")
 string londonSession = f_to24Session(londonSessionInput)
-color londonColor = input.color(#4CAF50, "", inline="london", group=G_KZ)
-bool showNYAM = input.bool(true, "NY AM", inline="nyam", group=G_KZ)
-string nyamSessionInput = input.string("09:30 AM-11:00 AM", "", inline="nyam", group=G_KZ, tooltip="HH:MM AM-HH:MM AM/PM")
+color londonColor = input.color(#4CAF50, "London Color", group=G_KZ)
+bool showNYAM = input.bool(true, "Show New York AM Killzone", group=G_KZ)
+string nyamSessionInput = input.string("09:30 AM-11:00 AM", "New York AM Session", group=G_KZ, tooltip="HH:MM AM-HH:MM AM/PM")
 string nyamSession = f_to24Session(nyamSessionInput)
-color nyamColor = input.color(#FF9800, "", inline="nyam", group=G_KZ)
-bool showNYLunch = input.bool(false, "NY Lunch", inline="lunch", group=G_KZ)
-string lunchSessionInput = input.string("12:00 PM-01:00 PM", "", inline="lunch", group=G_KZ, tooltip="HH:MM AM-HH:MM AM/PM")
+color nyamColor = input.color(#FF9800, "New York AM Color", group=G_KZ)
+bool showNYLunch = input.bool(false, "Show New York Lunch Killzone", group=G_KZ)
+string lunchSessionInput = input.string("12:00 PM-01:00 PM", "New York Lunch Session", group=G_KZ, tooltip="HH:MM AM-HH:MM AM/PM")
 string lunchSession = f_to24Session(lunchSessionInput)
-color lunchColor = input.color(#FDD835, "", inline="lunch", group=G_KZ)
-bool showNYPM = input.bool(true, "NY PM", inline="nypm", group=G_KZ)
-string nypmSessionInput = input.string("01:30 PM-04:00 PM", "", inline="nypm", group=G_KZ, tooltip="HH:MM AM-HH:MM AM/PM")
+color lunchColor = input.color(#FDD835, "New York Lunch Color", group=G_KZ)
+bool showNYPM = input.bool(true, "Show New York PM Killzone", group=G_KZ)
+string nypmSessionInput = input.string("01:30 PM-04:00 PM", "New York PM Session", group=G_KZ, tooltip="HH:MM AM-HH:MM AM/PM")
 string nypmSession = f_to24Session(nypmSessionInput)
-color nypmColor = input.color(#FFCC80, "", inline="nypm", group=G_KZ)
+color nypmColor = input.color(#FFCC80, "New York PM Color", group=G_KZ)
 bool showSessionHighLow = input.bool(true, "Show Session High / Low", group=G_KZ)
 bool showSessionLabels = input.bool(true, "Show Session Labels", group=G_KZ)
 string pivotStyle = input.string("Solid", "Pivot Style", options=["Solid", "Dashed", "Dotted"], group=G_KZ)
@@ -481,7 +487,7 @@ f_processSession(bool enabled, array<int> times, array<float> highs, array<float
                 sessionLow := l
                 sessionStartTime := t
                 sessionOwnerDay := array.get(days, j)
-                int endTime = t + eventBarMs * (labelDensity == "Compact Tags" ? levelLineBars : sessionBars)
+                int endTime = t + chartBarMs * (labelDensity == "Compact Tags" ? levelLineBars : sessionBars)
                 if showSessionHighLow
                     highLine := line.new(x1=t, y1=sessionHigh, x2=endTime, y2=sessionHigh, xloc=xloc.bar_time, extend=f_markingExtend(), color=zoneColor, style=f_style(pivotStyle), width=pivotWidth)
                     lowLine := line.new(x1=t, y1=sessionLow, x2=endTime, y2=sessionLow, xloc=xloc.bar_time, extend=f_markingExtend(), color=zoneColor, style=f_style(pivotStyle), width=pivotWidth)
@@ -490,8 +496,8 @@ f_processSession(bool enabled, array<int> times, array<float> highs, array<float
                     if showSessionLabels and labelDensity != "Lines Only"
                         string highText = highCaption
                         string lowText = lowCaption
-                        highLabel := label.new(x=f_labelX(t, endTime), y=f_labelY(sessionHigh), text=highText, xloc=xloc.bar_time, yloc=yloc.price, style=label.style_none, color=color.new(color.white, 100), textcolor=zoneColor, size=size.small)
-                        lowLabel := label.new(x=f_labelX(t, endTime), y=f_labelY(sessionLow), text=lowText, xloc=xloc.bar_time, yloc=yloc.price, style=label.style_none, color=color.new(color.white, 100), textcolor=zoneColor, size=size.small)
+                        highLabel := label.new(x=f_sessionLabelX(t, endTime), y=f_labelY(sessionHigh), text=highText, xloc=xloc.bar_time, yloc=yloc.price, style=label.style_none, color=color.new(color.white, 100), textcolor=zoneColor, size=size.small)
+                        lowLabel := label.new(x=f_sessionLabelX(t, endTime), y=f_labelY(sessionLow), text=lowText, xloc=xloc.bar_time, yloc=yloc.price, style=label.style_none, color=color.new(color.white, 100), textcolor=zoneColor, size=size.small)
                         f_registerLabel(highLabel, sessionOwnerDay)
                         f_registerLabel(lowLabel, sessionOwnerDay)
 
@@ -512,7 +518,7 @@ f_processSession(bool enabled, array<int> times, array<float> highs, array<float
                         lowLabel := na
                 sessionHigh := math.max(nz(sessionHigh, h), h)
                 sessionLow := math.min(nz(sessionLow, l), l)
-                int endTime = sessionStartTime + eventBarMs * (labelDensity == "Compact Tags" ? levelLineBars : sessionBars)
+                int endTime = sessionStartTime + chartBarMs * (labelDensity == "Compact Tags" ? levelLineBars : sessionBars)
                 if showSessionHighLow and not na(highLine)
                     line.set_y1(highLine, sessionHigh)
                     line.set_y2(highLine, sessionHigh)
@@ -521,17 +527,25 @@ f_processSession(bool enabled, array<int> times, array<float> highs, array<float
                     line.set_y2(lowLine, sessionLow)
                     line.set_x2(lowLine, endTime)
                 if showSessionLabels
-                    f_positionLabel(highLabel, sessionStartTime, endTime, sessionHigh)
-                    f_positionLabel(lowLabel, sessionStartTime, endTime, sessionLow)
+                    if not na(highLabel)
+                        label.set_x(highLabel, f_sessionLabelX(sessionStartTime, endTime))
+                        label.set_y(highLabel, f_labelY(sessionHigh))
+                    if not na(lowLabel)
+                        label.set_x(lowLabel, f_sessionLabelX(sessionStartTime, endTime))
+                        label.set_y(lowLabel, f_labelY(sessionLow))
 
             if ended
-                int endTime = sessionStartTime + eventBarMs * (labelDensity == "Compact Tags" ? levelLineBars : sessionBars)
+                int endTime = sessionStartTime + chartBarMs * (labelDensity == "Compact Tags" ? levelLineBars : sessionBars)
                 if not na(highLine)
                     line.set_x2(highLine, endTime)
                 if not na(lowLine)
                     line.set_x2(lowLine, endTime)
-                f_positionLabel(highLabel, sessionStartTime, endTime, sessionHigh)
-                f_positionLabel(lowLabel, sessionStartTime, endTime, sessionLow)
+                if not na(highLabel)
+                    label.set_x(highLabel, f_sessionLabelX(sessionStartTime, endTime))
+                    label.set_y(highLabel, f_labelY(sessionHigh))
+                if not na(lowLabel)
+                    label.set_x(lowLabel, f_sessionLabelX(sessionStartTime, endTime))
+                    label.set_y(lowLabel, f_labelY(sessionLow))
                 sessionHigh := na
                 sessionLow := na
                 sessionStartTime := na
@@ -547,11 +561,11 @@ f_processSession(bool enabled, array<int> times, array<float> highs, array<float
 // Always call each processor. The `inside` flag includes the master switch,
 // so disabling killzones produces a clean session-end transition instead of
 // leaving the last active state hanging until the module is re-enabled.
-f_processSession(showAsia, ltfTime, ltfHigh, ltfLow, ltfDayKey, ltfAsiaInside, "ASIA HIGH", "ASIA LOW", asiaColor)
-f_processSession(showLondon, ltfTime, ltfHigh, ltfLow, ltfDayKey, ltfLondonInside, "LONDON HIGH", "LONDON LOW", londonColor)
-f_processSession(showNYAM, ltfTime, ltfHigh, ltfLow, ltfDayKey, ltfNyamInside, "NEW YORK AM HIGH", "NEW YORK AM LOW", nyamColor)
-f_processSession(showNYLunch, ltfTime, ltfHigh, ltfLow, ltfDayKey, ltfLunchInside, "NEW YORK LUNCH HIGH", "NEW YORK LUNCH LOW", lunchColor)
-f_processSession(showNYPM, ltfTime, ltfHigh, ltfLow, ltfDayKey, ltfNypmInside, "NEW YORK PM HIGH", "NEW YORK PM LOW", nypmColor)
+f_processSession(showAsia, ltfTime, ltfHigh, ltfLow, ltfDayKey, ltfAsiaInside, "AS.H", "AS.L", asiaColor)
+f_processSession(showLondon, ltfTime, ltfHigh, ltfLow, ltfDayKey, ltfLondonInside, "LO.H", "LO.L", londonColor)
+f_processSession(showNYAM, ltfTime, ltfHigh, ltfLow, ltfDayKey, ltfNyamInside, "NYAM.H", "NYAM.L", nyamColor)
+f_processSession(showNYLunch, ltfTime, ltfHigh, ltfLow, ltfDayKey, ltfLunchInside, "NYL.H", "NYL.L", lunchColor)
+f_processSession(showNYPM, ltfTime, ltfHigh, ltfLow, ltfDayKey, ltfNypmInside, "NYPM.H", "NYPM.L", nypmColor)
 //━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // 10 · ALERTS
 //━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
