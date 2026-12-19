@@ -1,0 +1,567 @@
+//@version=6
+indicator("ICt — True Opens & Killzones", shorttitle="ICT Opens", overlay=true, max_lines_count=500, max_labels_count=500)
+
+// REFINEMENT NOTES
+// - Original feature set preserved: timezone, history, labels, line presets,
+//   custom opens, TSO/TDO/TWO/TMO and all five killzones.
+// - Event-based timestamps are used for every drawing span and label offset.
+// - Session processors are always called so master/individual toggles close cleanly.
+// - Alert conditions are exposed for true opens and configured opening levels.
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 01 · TIME SETTINGS — 12-HOUR DISPLAY
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+string G_TIME = "01 · Time Settings"
+string tz = input.string("America/New_York", "Timezone", options=["America/New_York", "UTC-5", "UTC-4", "Etc/UTC", "Asia/Kolkata"], group=G_TIME)
+int daysToShow = input.int(3, "Days To Display", minval=1, maxval=3, group=G_TIME)
+string labelSizeInput = input.string("Normal", "Label Size", options=["Tiny", "Small", "Normal", "Large"], group=G_TIME)
+color labelTextColor = input.color(#363943, "Label Text Color", group=G_TIME)
+string labelSize = switch labelSizeInput
+    "Tiny" => size.tiny
+    "Small" => size.small
+    "Large" => size.large
+    => size.normal
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 02 · LINE LENGTH & EXTENSION
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+string G_LENGTH = "02 · Line Length & Extension"
+string lengthMode = input.string("Independent", "Length Mode", options=["Shared Preset", "Independent"], group=G_LENGTH)
+string sharedPreset = input.string("Medium", "Shared Length Preset", options=["Short", "Medium", "Long", "Custom"], group=G_LENGTH)
+int sharedCustomBars = input.int(50, "Shared Custom Length (bars)", minval=1, maxval=2000, group=G_LENGTH)
+string openingPreset = input.string("Medium", "Opening Levels Preset", options=["Short", "Medium", "Long", "Custom"], group=G_LENGTH)
+int openingCustomBars = input.int(50, "Opening Levels Custom Length", minval=1, maxval=2000, group=G_LENGTH)
+string sessionPreset = input.string("Medium", "Killzone High / Low Preset", options=["Short", "Medium", "Long", "Custom"], group=G_LENGTH)
+int sessionCustomBars = input.int(50, "Killzone Custom Length", minval=1, maxval=2000, group=G_LENGTH)
+string markingExtensionInput = input.string("None", "Line Extension", options=["None", "Right", "Left", "Both"], group=G_LENGTH)
+
+f_presetBars(string preset, int customBars) =>
+    switch preset
+        "Short" => 20
+        "Long" => 100
+        "Custom" => customBars
+        => 50
+
+int sharedBars = f_presetBars(sharedPreset, sharedCustomBars)
+int openingBars = lengthMode == "Independent" ? f_presetBars(openingPreset, openingCustomBars) : sharedBars
+int sessionBars = lengthMode == "Independent" ? f_presetBars(sessionPreset, sessionCustomBars) : sharedBars
+int chartTfSeconds = int(nz(timeframe.in_seconds(timeframe.period), 60))
+int chartBarMs = chartTfSeconds * 1000
+string eventTf = chartTfSeconds < 60 ? timeframe.period : "1"
+int eventBarMs = chartTfSeconds <= 60 ? chartBarMs : 60 * 1000
+string standardTicker = ticker.standard(syminfo.tickerid)
+
+f_openEnd(int startTime) => startTime + eventBarMs * openingBars
+f_sessionEnd(int startTime) => startTime + eventBarMs * sessionBars
+f_markingExtend() =>
+    switch markingExtensionInput
+        "Right" => extend.right
+        "Left" => extend.left
+        "Both" => extend.both
+        => extend.none
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 03 · LABEL POSITION
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+string G_LABEL = "03 · Label Position"
+string horizontalPosition = input.string("End of Line", "Horizontal Position", options=["At Candle", "Left", "Right", "End of Line"], group=G_LABEL)
+string verticalPosition = input.string("At Price", "Vertical Position", options=["Above", "At Price", "Below"], group=G_LABEL)
+string textAlignment = input.string("Left", "Text Alignment", options=["Left", "Center", "Right"], group=G_LABEL)
+int labelXOffsetBars = input.int(0, "Horizontal Offset (bars)", minval=0, maxval=500, group=G_LABEL)
+int labelYOffsetTicks = input.int(0, "Vertical Offset (ticks)", minval=0, maxval=1000, group=G_LABEL)
+string labelDensity = input.string("Compact Tags", "Label Display", options=["Compact Tags", "Lines Only"], group=G_LABEL)
+int levelLineBars = input.int(12, "Default Level Segment (bars)", minval=2, maxval=200, group=G_LABEL)
+int labelGapBars = input.int(1, "Label Gap (bars)", minval=0, maxval=50, group=G_LABEL)
+
+f_labelX(int anchorTime, int lineEndTime) =>
+    switch horizontalPosition
+        "At Candle" => anchorTime
+        "Left" => anchorTime - eventBarMs * labelXOffsetBars
+        "Right" => anchorTime + eventBarMs * labelGapBars
+        => lineEndTime + eventBarMs * labelGapBars
+
+f_labelY(float price) =>
+    float offset = labelYOffsetTicks * syminfo.mintick
+    switch verticalPosition
+        "Above" => price + offset
+        "Below" => price - offset
+        => price
+
+f_labelStyle() =>
+    switch textAlignment
+        "Center" => label.style_label_center
+        "Right" => label.style_label_right
+        => label.style_label_left
+
+f_positionLabel(label id, int anchorTime, int lineEndTime, float price) =>
+    if not na(id)
+        label.set_x(id, f_labelX(anchorTime, lineEndTime))
+        label.set_y(id, f_labelY(price))
+        label.set_style(id, f_labelStyle())
+    0
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 04 · HISTORY STORAGE
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+var array<int> retainedDays = array.new_int()
+var array<line> historyLines = array.new_line()
+var array<int> historyLineDays = array.new_int()
+var array<label> historyLabels = array.new_label()
+var array<int> historyLabelDays = array.new_int()
+
+f_registerLine(line id, int ownerDay) =>
+    array.push(historyLines, id)
+    array.push(historyLineDays, ownerDay)
+    0
+
+f_registerLabel(label id, int ownerDay) =>
+    array.push(historyLabels, id)
+    array.push(historyLabelDays, ownerDay)
+    0
+
+f_cleanupHistory() =>
+    int li = array.size(historyLines) - 1
+    while li >= 0
+        if array.indexof(retainedDays, array.get(historyLineDays, li)) == -1
+            line.delete(array.get(historyLines, li))
+            array.remove(historyLines, li)
+            array.remove(historyLineDays, li)
+        li -= 1
+    int la = array.size(historyLabels) - 1
+    while la >= 0
+        if array.indexof(retainedDays, array.get(historyLabelDays, la)) == -1
+            label.delete(array.get(historyLabels, la))
+            array.remove(historyLabels, la)
+            array.remove(historyLabelDays, la)
+        la -= 1
+    0
+
+int chartYear = year(time, tz)
+int chartMonth = month(time, tz)
+int chartDay = dayofmonth(time, tz)
+int chartDayKey = chartYear * 10000 + chartMonth * 100 + chartDay
+bool chartNewDay = barstate.isfirst or chartDayKey != chartDayKey[1]
+if chartNewDay
+    array.push(retainedDays, chartDayKey)
+    while array.size(retainedDays) > daysToShow
+        array.shift(retainedDays)
+    f_cleanupHistory()
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 05 · DRAWING HELPERS
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+f_style(string choice) =>
+    switch choice
+        "Solid" => line.style_solid
+        "Dashed" => line.style_dashed
+        => line.style_dotted
+
+f_addLevelAt(int startTime, float price, string caption, color clr, string style, int width, int ownerDay, int lengthBars) =>
+    int effectiveBars = labelDensity == "Lines Only" ? lengthBars : math.min(lengthBars, levelLineBars)
+    int endTime = startTime + eventBarMs * effectiveBars
+    line ln = line.new(x1=startTime, y1=price, x2=endTime, y2=price, xloc=xloc.bar_time, extend=f_markingExtend(), color=clr, style=f_style(style), width=width)
+    label lb = na
+    if labelDensity != "Lines Only"
+        lb := label.new(x=f_labelX(startTime, endTime), y=f_labelY(price), text=caption, xloc=xloc.bar_time, yloc=yloc.price, style=label.style_none, color=color.new(color.white, 100), textcolor=clr, size=labelSize == size.large ? size.normal : size.small)
+    if ownerDay != 0
+        f_registerLine(ln, ownerDay)
+        if not na(lb)
+            f_registerLabel(lb, ownerDay)
+    0
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 06 · OPENING PRICE INPUTS
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+string G_OPEN = "04 · Opening Levels"
+bool show0600 = input.bool(true, "06:00", inline="o6", group=G_OPEN)
+color color0600 = input.color(#363943, "", inline="o6", group=G_OPEN)
+bool show0830 = input.bool(true, "08:30", inline="o8", group=G_OPEN)
+color color0830 = input.color(#363943, "", inline="o8", group=G_OPEN)
+bool show0930 = input.bool(true, "09:30", inline="o9", group=G_OPEN)
+color color0930 = input.color(#363943, "", inline="o9", group=G_OPEN)
+bool show1000 = input.bool(true, "10:00", inline="o10", group=G_OPEN)
+color color1000 = input.color(#363943, "", inline="o10", group=G_OPEN)
+bool showCustom1 = input.bool(false, "Custom 1", inline="c1", group=G_OPEN)
+int customHour1 = input.int(7, "Hour", minval=1, maxval=12, inline="c1", group=G_OPEN)
+int customMin1 = input.int(0, "Minute", minval=0, maxval=59, inline="c1", group=G_OPEN)
+string customAmPm1 = input.string("AM", "", options=["AM", "PM"], inline="c1", group=G_OPEN)
+int customHour1_24 = customHour1 % 12 + (customAmPm1 == "PM" ? 12 : 0)
+bool showCustom2 = input.bool(false, "Custom 2", inline="c2", group=G_OPEN)
+int customHour2 = input.int(8, "Hour", minval=1, maxval=12, inline="c2", group=G_OPEN)
+int customMin2 = input.int(0, "Minute", minval=0, maxval=59, inline="c2", group=G_OPEN)
+string customAmPm2 = input.string("AM", "", options=["AM", "PM"], inline="c2", group=G_OPEN)
+int customHour2_24 = customHour2 % 12 + (customAmPm2 == "PM" ? 12 : 0)
+string openingStyle = input.string("Dotted", "Opening Line Style", options=["Solid", "Dashed", "Dotted"], group=G_OPEN)
+int openingWidth = input.int(1, "Opening Line Width", minval=1, maxval=3, group=G_OPEN)
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 07 · TRUE OPENS MASTER MODULE
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+string G_TO = "05 · True Opens"
+bool showTrueOpens = input.bool(true, "Enable True Opens", group=G_TO)
+bool showTSO = input.bool(true, "Show TSO — True Session Open", group=G_TO)
+bool showTDO = input.bool(true, "Show TDO — True Day Open", group=G_TO)
+bool showTWO = input.bool(true, "Show TWO — True Week Open", group=G_TO)
+bool showTMO = input.bool(true, "Show TMO — True Monthly Open", group=G_TO)
+string tsoSessionInput = input.string("09:30 AM-04:00 PM", "TSO Session (AM/PM)", group=G_TO, tooltip="Use HH:MM AM-HH:MM PM. Example: 09:30 AM-04:00 PM.")
+f_to24Part(string part) =>
+    float parsedHour = str.tonumber(str.substring(part, 0, 2))
+    float parsedMinute = str.tonumber(str.substring(part, 3, 5))
+    string meridiem = str.substring(part, 5, 7)
+    bool validPart = not na(parsedHour) and not na(parsedMinute) and parsedHour >= 1 and parsedHour <= 12 and parsedMinute >= 0 and parsedMinute <= 59 and (meridiem == "AM" or meridiem == "PM")
+    string result = "0000"
+    if validPart
+        int hh = int(parsedHour)
+        int mm = int(parsedMinute)
+        int h24 = hh % 12 + (meridiem == "PM" ? 12 : 0)
+        result := str.tostring(h24, "00") + str.tostring(mm, "00")
+    result
+
+f_to24Session(string session12) =>
+    string normalized = str.upper(str.replace_all(session12, " ", ""))
+    string result = "0000-0000"
+    if str.length(normalized) == 15 and str.substring(normalized, 7, 8) == "-"
+        string startPart = str.substring(normalized, 0, 7)
+        string endPart = str.substring(normalized, 8, 15)
+        result := f_to24Part(startPart) + "-" + f_to24Part(endPart)
+    result
+
+string tsoSession = f_to24Session(tsoSessionInput)
+string weekStartDayInput = input.string("Sunday", "TWO Week Start Day", options=["Sunday", "Monday"], group=G_TO)
+int weekOpenHour = input.int(6, "TWO Open Hour", minval=1, maxval=12, group=G_TO)
+string weekOpenAmPm = input.string("PM", "TWO Open AM/PM", options=["AM", "PM"], group=G_TO)
+int weekOpenHour24 = weekOpenHour % 12 + (weekOpenAmPm == "PM" ? 12 : 0)
+int weekOpenMinute = input.int(0, "TWO Open Minute", minval=0, maxval=59, group=G_TO)
+color tsoColor = input.color(#363943, "TSO Color", group=G_TO)
+color tdoColor = input.color(#363943, "TDO Color", group=G_TO)
+color twoColor = input.color(#363943, "TWO Color", group=G_TO)
+color tmoColor = input.color(#363943, "TMO Color", group=G_TO)
+string tsoStyle = input.string("Dotted", "TSO Style", options=["Solid", "Dashed", "Dotted"], group=G_TO)
+string tdoStyle = input.string("Dotted", "TDO Style", options=["Solid", "Dashed", "Dotted"], group=G_TO)
+string twoStyle = input.string("Dotted", "TWO Style", options=["Solid", "Dashed", "Dotted"], group=G_TO)
+string tmoStyle = input.string("Dotted", "TMO Style", options=["Solid", "Dashed", "Dotted"], group=G_TO)
+int tsoWidth = input.int(1, "TSO Width", minval=1, maxval=4, group=G_TO)
+int tdoWidth = input.int(1, "TDO Width", minval=1, maxval=4, group=G_TO)
+int twoWidth = input.int(1, "TWO Width", minval=1, maxval=4, group=G_TO)
+int tmoWidth = input.int(1, "TMO Width", minval=1, maxval=4, group=G_TO)
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 08 · KILLZONE INPUTS
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+string G_KZ = "06 · Killzones"
+bool showKillzones = input.bool(true, "Enable Killzones", group=G_KZ)
+bool showAsia = input.bool(true, "Asia", inline="asia", group=G_KZ)
+string asiaSessionInput = input.string("08:00 PM-12:00 AM", "", inline="asia", group=G_KZ, tooltip="HH:MM AM-HH:MM AM/PM")
+string asiaSession = f_to24Session(asiaSessionInput)
+color asiaColor = input.color(#2962FF, "", inline="asia", group=G_KZ)
+bool showLondon = input.bool(true, "London", inline="london", group=G_KZ)
+string londonSessionInput = input.string("02:00 AM-05:00 AM", "", inline="london", group=G_KZ, tooltip="HH:MM AM-HH:MM AM/PM")
+string londonSession = f_to24Session(londonSessionInput)
+color londonColor = input.color(#4CAF50, "", inline="london", group=G_KZ)
+bool showNYAM = input.bool(true, "NY AM", inline="nyam", group=G_KZ)
+string nyamSessionInput = input.string("09:30 AM-11:00 AM", "", inline="nyam", group=G_KZ, tooltip="HH:MM AM-HH:MM AM/PM")
+string nyamSession = f_to24Session(nyamSessionInput)
+color nyamColor = input.color(#FF9800, "", inline="nyam", group=G_KZ)
+bool showNYLunch = input.bool(false, "NY Lunch", inline="lunch", group=G_KZ)
+string lunchSessionInput = input.string("12:00 PM-01:00 PM", "", inline="lunch", group=G_KZ, tooltip="HH:MM AM-HH:MM AM/PM")
+string lunchSession = f_to24Session(lunchSessionInput)
+color lunchColor = input.color(#FDD835, "", inline="lunch", group=G_KZ)
+bool showNYPM = input.bool(true, "NY PM", inline="nypm", group=G_KZ)
+string nypmSessionInput = input.string("01:30 PM-04:00 PM", "", inline="nypm", group=G_KZ, tooltip="HH:MM AM-HH:MM AM/PM")
+string nypmSession = f_to24Session(nypmSessionInput)
+color nypmColor = input.color(#FFCC80, "", inline="nypm", group=G_KZ)
+bool showSessionHighLow = input.bool(true, "Show Session High / Low", group=G_KZ)
+bool showSessionLabels = input.bool(true, "Show Session Labels", group=G_KZ)
+string pivotStyle = input.string("Solid", "Pivot Style", options=["Solid", "Dashed", "Dotted"], group=G_KZ)
+int pivotWidth = input.int(1, "Pivot Width", minval=1, maxval=3, group=G_KZ)
+
+// Normalize event data to 1-minute bars on charts above 1 minute. On 1-minute
+// and seconds charts, process the chart candle directly; do not issue an equal-
+// timeframe request.security_lower_tf() call.
+array<int> ltfTime = array.new_int()
+array<float> ltfOpen = array.new_float()
+array<float> ltfHigh = array.new_float()
+array<float> ltfLow = array.new_float()
+array<int> ltfHour = array.new_int()
+array<int> ltfMinute = array.new_int()
+array<int> ltfSecond = array.new_int()
+array<int> ltfDayOfMonth = array.new_int()
+array<int> ltfDayOfWeek = array.new_int()
+array<int> ltfDayKey = array.new_int()
+array<int> ltfMonthKey = array.new_int()
+array<bool> ltfTsoInside = array.new_bool()
+array<bool> ltfAsiaInside = array.new_bool()
+array<bool> ltfLondonInside = array.new_bool()
+array<bool> ltfNyamInside = array.new_bool()
+array<bool> ltfLunchInside = array.new_bool()
+array<bool> ltfNypmInside = array.new_bool()
+
+if chartTfSeconds <= 60
+    array.push(ltfTime, time)
+    array.push(ltfOpen, open)
+    array.push(ltfHigh, high)
+    array.push(ltfLow, low)
+    array.push(ltfHour, hour(time, tz))
+    array.push(ltfMinute, minute(time, tz))
+    array.push(ltfSecond, second(time, tz))
+    array.push(ltfDayOfMonth, dayofmonth(time, tz))
+    array.push(ltfDayOfWeek, dayofweek(time, tz))
+    array.push(ltfDayKey, year(time, tz) * 10000 + month(time, tz) * 100 + dayofmonth(time, tz))
+    array.push(ltfMonthKey, year(time, tz) * 100 + month(time, tz))
+    array.push(ltfTsoInside, not na(time(timeframe.period, tsoSession, tz)))
+    array.push(ltfAsiaInside, not na(time(timeframe.period, asiaSession, tz)))
+    array.push(ltfLondonInside, not na(time(timeframe.period, londonSession, tz)))
+    array.push(ltfNyamInside, not na(time(timeframe.period, nyamSession, tz)))
+    array.push(ltfLunchInside, not na(time(timeframe.period, lunchSession, tz)))
+    array.push(ltfNypmInside, not na(time(timeframe.period, nypmSession, tz)))
+else
+    [rawLtfTime, rawLtfOpen, rawLtfHigh, rawLtfLow, rawLtfHour, rawLtfMinute, rawLtfSecond, rawLtfDayOfMonth, rawLtfDayOfWeek, rawLtfDayKey, rawLtfMonthKey, rawLtfTsoInside, rawLtfAsiaInside, rawLtfLondonInside, rawLtfNyamInside, rawLtfLunchInside, rawLtfNypmInside] = request.security_lower_tf(standardTicker, eventTf, [time, open, high, low, hour(time, tz), minute(time, tz), second(time, tz), dayofmonth(time, tz), dayofweek(time, tz), year(time, tz) * 10000 + month(time, tz) * 100 + dayofmonth(time, tz), year(time, tz) * 100 + month(time, tz), not na(time(eventTf, tsoSession, tz)), not na(time(eventTf, asiaSession, tz)), not na(time(eventTf, londonSession, tz)), not na(time(eventTf, nyamSession, tz)), not na(time(eventTf, lunchSession, tz)), not na(time(eventTf, nypmSession, tz))])
+    ltfTime := rawLtfTime
+    ltfOpen := rawLtfOpen
+    ltfHigh := rawLtfHigh
+    ltfLow := rawLtfLow
+    ltfHour := rawLtfHour
+    ltfMinute := rawLtfMinute
+    ltfSecond := rawLtfSecond
+    ltfDayOfMonth := rawLtfDayOfMonth
+    ltfDayOfWeek := rawLtfDayOfWeek
+    ltfDayKey := rawLtfDayKey
+    ltfMonthKey := rawLtfMonthKey
+    ltfTsoInside := rawLtfTsoInside
+    ltfAsiaInside := rawLtfAsiaInside
+    ltfLondonInside := rawLtfLondonInside
+    ltfNyamInside := rawLtfNyamInside
+    ltfLunchInside := rawLtfLunchInside
+    ltfNypmInside := rawLtfNypmInside
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 09 · PROCESS EXACT 1-MINUTE TRUE OPEN EVENTS
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+int weekStartDay = weekStartDayInput == "Sunday" ? dayofweek.sunday : dayofweek.monday
+var int lastTwoYearWeek = na
+var line currentTwoLine = na
+var label currentTwoLabel = na
+var int lastTmoYearMonth = na
+var line currentTmoLine = na
+var label currentTmoLabel = na
+var bool tsoWasInside = false
+
+bool evtTSO = false
+bool evtTDO = false
+bool evtTWO = false
+bool evtTMO = false
+bool evt0600 = false
+bool evt0830 = false
+bool evt0930 = false
+bool evt1000 = false
+bool evtCustom1 = false
+bool evtCustom2 = false
+
+int ltfCount = array.size(ltfTime)
+if ltfCount > 0
+    for i = 0 to ltfCount - 1
+        int eventTime = array.get(ltfTime, i)
+        float eventOpen = array.get(ltfOpen, i)
+        int eventHour = array.get(ltfHour, i)
+        int eventMinute = array.get(ltfMinute, i)
+        int eventSecond = array.get(ltfSecond, i)
+        int eventDay = array.get(ltfDayOfMonth, i)
+        int eventDOW = array.get(ltfDayOfWeek, i)
+        int eventDayKey = array.get(ltfDayKey, i)
+        int eventMonthKey = array.get(ltfMonthKey, i)
+
+        bool tsoInside = array.get(ltfTsoInside, i)
+        bool tsoStarted = tsoInside and not tsoWasInside
+        if showTrueOpens and showTSO and tsoStarted
+            evtTSO := true
+            f_addLevelAt(eventTime, eventOpen, "TSO", tsoColor, tsoStyle, tsoWidth, eventDayKey, openingBars)
+        tsoWasInside := tsoInside
+
+        if showTrueOpens and showTDO and eventHour == 0 and eventMinute == 0 and eventSecond == 0
+            evtTDO := true
+            f_addLevelAt(eventTime, eventOpen, "TDO", tdoColor, tdoStyle, tdoWidth, eventDayKey, openingBars)
+
+        bool isWeekOpen = eventDOW == weekStartDay and eventHour == weekOpenHour24 and eventMinute == weekOpenMinute and eventSecond == 0
+        int eventYearWeek = year(eventTime, tz) * 100 + weekofyear(eventTime, tz)
+        if showTrueOpens and showTWO and isWeekOpen and (na(lastTwoYearWeek) or eventYearWeek != lastTwoYearWeek)
+            evtTWO := true
+            if not na(currentTwoLine)
+                line.delete(currentTwoLine)
+            if not na(currentTwoLabel)
+                label.delete(currentTwoLabel)
+            int twoEnd = eventTime + eventBarMs * openingBars
+            currentTwoLine := line.new(x1=eventTime, y1=eventOpen, x2=twoEnd, y2=eventOpen, xloc=xloc.bar_time, extend=f_markingExtend(), color=twoColor, style=f_style(twoStyle), width=twoWidth)
+            if labelDensity != "Lines Only"
+                currentTwoLabel := label.new(x=f_labelX(eventTime, twoEnd), y=f_labelY(eventOpen), text="TWO", xloc=xloc.bar_time, yloc=yloc.price, style=label.style_none, color=color.new(color.white, 100), textcolor=twoColor, size=size.small)
+            lastTwoYearWeek := eventYearWeek
+
+        bool isMonthOpen = eventDay == 1 and eventHour == 0 and eventMinute == 0 and eventSecond == 0
+        if showTrueOpens and showTMO and isMonthOpen and (na(lastTmoYearMonth) or eventMonthKey != lastTmoYearMonth)
+            evtTMO := true
+            if not na(currentTmoLine)
+                line.delete(currentTmoLine)
+            if not na(currentTmoLabel)
+                label.delete(currentTmoLabel)
+            int tmoEnd = eventTime + eventBarMs * openingBars
+            currentTmoLine := line.new(x1=eventTime, y1=eventOpen, x2=tmoEnd, y2=eventOpen, xloc=xloc.bar_time, extend=f_markingExtend(), color=tmoColor, style=f_style(tmoStyle), width=tmoWidth)
+            if labelDensity != "Lines Only"
+                currentTmoLabel := label.new(x=f_labelX(eventTime, tmoEnd), y=f_labelY(eventOpen), text="TMO", xloc=xloc.bar_time, yloc=yloc.price, style=label.style_none, color=color.new(color.white, 100), textcolor=tmoColor, size=size.small)
+            lastTmoYearMonth := eventMonthKey
+
+        int eventMinuteOfDay = eventHour * 60 + eventMinute
+        if show0600 and eventMinuteOfDay == 360 and eventSecond == 0
+            evt0600 := true
+            f_addLevelAt(eventTime, eventOpen, "06:00 AM", color0600, openingStyle, openingWidth, eventDayKey, openingBars)
+        if show0830 and eventMinuteOfDay == 510 and eventSecond == 0
+            evt0830 := true
+            f_addLevelAt(eventTime, eventOpen, "08:30 AM", color0830, openingStyle, openingWidth, eventDayKey, openingBars)
+        if show0930 and eventMinuteOfDay == 570 and eventSecond == 0
+            evt0930 := true
+            f_addLevelAt(eventTime, eventOpen, "09:30 AM", color0930, openingStyle, openingWidth, eventDayKey, openingBars)
+        if show1000 and eventMinuteOfDay == 600 and eventSecond == 0
+            evt1000 := true
+            f_addLevelAt(eventTime, eventOpen, "10:00 AM", color1000, openingStyle, openingWidth, eventDayKey, openingBars)
+        if showCustom1 and eventMinuteOfDay == customHour1_24 * 60 + customMin1 and eventSecond == 0
+            evtCustom1 := true
+            f_addLevelAt(eventTime, eventOpen, "C1", labelTextColor, openingStyle, openingWidth, eventDayKey, openingBars)
+        if showCustom2 and eventMinuteOfDay == customHour2_24 * 60 + customMin2 and eventSecond == 0
+            evtCustom2 := true
+            f_addLevelAt(eventTime, eventOpen, "C2", labelTextColor, openingStyle, openingWidth, eventDayKey, openingBars)
+
+// Reset the transition state when TSO is disabled.
+if not showTrueOpens or not showTSO
+    tsoWasInside := false
+
+// Delete the active weekly/monthly object immediately when its display switch
+// is disabled. Reset the key so turning it back on can create the current level.
+if not showTrueOpens or not showTWO
+    if not na(currentTwoLine)
+        line.delete(currentTwoLine)
+        currentTwoLine := na
+    if not na(currentTwoLabel)
+        label.delete(currentTwoLabel)
+        currentTwoLabel := na
+    lastTwoYearWeek := na
+
+if not showTrueOpens or not showTMO
+    if not na(currentTmoLine)
+        line.delete(currentTmoLine)
+        currentTmoLine := na
+    if not na(currentTmoLabel)
+        label.delete(currentTmoLabel)
+        currentTmoLabel := na
+    lastTmoYearMonth := na
+
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 10 · KILLZONE HIGH / LOW FROM 1-MINUTE WICKS
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+f_processSession(bool enabled, array<int> times, array<float> highs, array<float> lows, array<int> days, array<bool> insideFlags, string highCaption, string lowCaption, color zoneColor) =>
+    var bool wasInside = false
+    var float sessionHigh = na
+    var float sessionLow = na
+    var int sessionStartTime = na
+    var int sessionOwnerDay = na
+    var line highLine = na
+    var line lowLine = na
+    var label highLabel = na
+    var label lowLabel = na
+
+    int count = array.size(times)
+    if count > 0
+        for j = 0 to count - 1
+            bool inside = enabled and showKillzones and array.get(insideFlags, j)
+            bool started = inside and not wasInside
+            bool ended = not inside and wasInside
+            int t = array.get(times, j)
+            float h = array.get(highs, j)
+            float l = array.get(lows, j)
+
+            if started
+                sessionHigh := h
+                sessionLow := l
+                sessionStartTime := t
+                sessionOwnerDay := array.get(days, j)
+                int endTime = t + eventBarMs * (labelDensity == "Compact Tags" ? levelLineBars : sessionBars)
+                if showSessionHighLow
+                    highLine := line.new(x1=t, y1=sessionHigh, x2=endTime, y2=sessionHigh, xloc=xloc.bar_time, extend=f_markingExtend(), color=zoneColor, style=f_style(pivotStyle), width=pivotWidth)
+                    lowLine := line.new(x1=t, y1=sessionLow, x2=endTime, y2=sessionLow, xloc=xloc.bar_time, extend=f_markingExtend(), color=zoneColor, style=f_style(pivotStyle), width=pivotWidth)
+                    f_registerLine(highLine, sessionOwnerDay)
+                    f_registerLine(lowLine, sessionOwnerDay)
+                    if showSessionLabels and labelDensity != "Lines Only"
+                        string highText = highCaption
+                        string lowText = lowCaption
+                        highLabel := label.new(x=f_labelX(t, endTime), y=f_labelY(sessionHigh), text=highText, xloc=xloc.bar_time, yloc=yloc.price, style=label.style_none, color=color.new(color.white, 100), textcolor=zoneColor, size=size.small)
+                        lowLabel := label.new(x=f_labelX(t, endTime), y=f_labelY(sessionLow), text=lowText, xloc=xloc.bar_time, yloc=yloc.price, style=label.style_none, color=color.new(color.white, 100), textcolor=zoneColor, size=size.small)
+                        f_registerLabel(highLabel, sessionOwnerDay)
+                        f_registerLabel(lowLabel, sessionOwnerDay)
+
+            if inside
+                if not showSessionHighLow
+                    if not na(highLine)
+                        line.delete(highLine)
+                        highLine := na
+                    if not na(lowLine)
+                        line.delete(lowLine)
+                        lowLine := na
+                if not showSessionLabels or labelDensity == "Lines Only"
+                    if not na(highLabel)
+                        label.delete(highLabel)
+                        highLabel := na
+                    if not na(lowLabel)
+                        label.delete(lowLabel)
+                        lowLabel := na
+                sessionHigh := math.max(nz(sessionHigh, h), h)
+                sessionLow := math.min(nz(sessionLow, l), l)
+                int endTime = sessionStartTime + eventBarMs * (labelDensity == "Compact Tags" ? levelLineBars : sessionBars)
+                if showSessionHighLow and not na(highLine)
+                    line.set_y1(highLine, sessionHigh)
+                    line.set_y2(highLine, sessionHigh)
+                    line.set_x2(highLine, endTime)
+                    line.set_y1(lowLine, sessionLow)
+                    line.set_y2(lowLine, sessionLow)
+                    line.set_x2(lowLine, endTime)
+                if showSessionLabels
+                    f_positionLabel(highLabel, sessionStartTime, endTime, sessionHigh)
+                    f_positionLabel(lowLabel, sessionStartTime, endTime, sessionLow)
+
+            if ended
+                int endTime = sessionStartTime + eventBarMs * (labelDensity == "Compact Tags" ? levelLineBars : sessionBars)
+                if not na(highLine)
+                    line.set_x2(highLine, endTime)
+                if not na(lowLine)
+                    line.set_x2(lowLine, endTime)
+                f_positionLabel(highLabel, sessionStartTime, endTime, sessionHigh)
+                f_positionLabel(lowLabel, sessionStartTime, endTime, sessionLow)
+                sessionHigh := na
+                sessionLow := na
+                sessionStartTime := na
+                sessionOwnerDay := na
+                highLine := na
+                lowLine := na
+                highLabel := na
+                lowLabel := na
+
+            wasInside := inside
+    0
+
+// Always call each processor. The `inside` flag includes the master switch,
+// so disabling killzones produces a clean session-end transition instead of
+// leaving the last active state hanging until the module is re-enabled.
+f_processSession(showAsia, ltfTime, ltfHigh, ltfLow, ltfDayKey, ltfAsiaInside, "ASIA HIGH", "ASIA LOW", asiaColor)
+f_processSession(showLondon, ltfTime, ltfHigh, ltfLow, ltfDayKey, ltfLondonInside, "LONDON HIGH", "LONDON LOW", londonColor)
+f_processSession(showNYAM, ltfTime, ltfHigh, ltfLow, ltfDayKey, ltfNyamInside, "NEW YORK AM HIGH", "NEW YORK AM LOW", nyamColor)
+f_processSession(showNYLunch, ltfTime, ltfHigh, ltfLow, ltfDayKey, ltfLunchInside, "NEW YORK LUNCH HIGH", "NEW YORK LUNCH LOW", lunchColor)
+f_processSession(showNYPM, ltfTime, ltfHigh, ltfLow, ltfDayKey, ltfNypmInside, "NEW YORK PM HIGH", "NEW YORK PM LOW", nypmColor)
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 10 · ALERTS
+//━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+alertcondition(evtTSO, "TSO — True Session Open", "TSO formed on {{ticker}} at {{close}}")
+alertcondition(evtTDO, "TDO — True Day Open", "TDO formed on {{ticker}} at {{close}}")
+alertcondition(evtTWO, "TWO — True Week Open", "TWO formed on {{ticker}} at {{close}}")
+alertcondition(evtTMO, "TMO — True Monthly Open", "TMO formed on {{ticker}} at {{close}}")
+alertcondition(evt0600, "06:00 Opening Level", "06:00 opening level formed on {{ticker}} at {{close}}")
+alertcondition(evt0830, "08:30 Opening Level", "08:30 opening level formed on {{ticker}} at {{close}}")
+alertcondition(evt0930, "09:30 Opening Level", "09:30 opening level formed on {{ticker}} at {{close}}")
+alertcondition(evt1000, "10:00 Opening Level", "10:00 opening level formed on {{ticker}} at {{close}}")
+alertcondition(evtCustom1, "Custom Opening Level 1", "Custom opening level 1 formed on {{ticker}} at {{close}}")
+alertcondition(evtCustom2, "Custom Opening Level 2", "Custom opening level 2 formed on {{ticker}} at {{close}}")
