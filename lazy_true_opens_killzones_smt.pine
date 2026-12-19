@@ -17,8 +17,6 @@ string G_LENGTH = "02 · Marking Length & Lines"
 string markingLengthPreset = input.string("Medium", "Marking Length", options=["Short", "Medium", "Long", "Custom"], group=G_LENGTH)
 int customMarkingBars = input.int(50, "Custom Length (bars)", minval=1, maxval=2000, group=G_LENGTH)
 string markingExtensionInput = input.string("None", "Line Extension", options=["None", "Right", "Left", "Both"], group=G_LENGTH)
-string commonLineStyle = input.string("Dotted", "Default Line Style", options=["Solid", "Dashed", "Dotted"], group=G_LENGTH)
-int commonLineWidth = input.int(1, "Default Line Width", minval=1, maxval=4, group=G_LENGTH)
 int markingBars = switch markingLengthPreset
     "Short" => 20
     "Long" => 100
@@ -444,7 +442,7 @@ f_drawSMT(int firstTime, float firstPrice, int secondTime, float secondPrice, st
     float markerPrice = bearish ? secondPrice + smtMarkerOffsetTicks * syminfo.mintick : secondPrice - smtMarkerOffsetTicks * syminfo.mintick
     if showSignalMarkers
         string markerText = bearish ? "SMT BEAR" : "SMT BULL"
-        label marker = label.new(x=secondTime, y=markerPrice, text=markerText + (showPairName ? "\\n" + pairName : ""), xloc=xloc.bar_time, yloc=yloc.price, style=bearish ? label.style_label_down : label.style_label_up, color=c, textcolor=color.white, size=labelSize)
+        label marker = label.new(x=secondTime, y=markerPrice, text=markerText + (showPairName ? "\n" + pairName : ""), xloc=xloc.bar_time, yloc=yloc.price, style=bearish ? label.style_label_down : label.style_label_up, color=c, textcolor=color.white, size=labelSize)
         array.push(smtLabels, marker)
     else if showPairName
         float midPrice = math.avg(firstPrice, secondPrice)
